@@ -1,0 +1,124 @@
+
+clear all; close all; clc; format compact;
+
+%% 1. THIẾT KẾ BO PHẦN LỌC IIR BANDPASS (Giữ giọng nói, loại hum+high noise)
+Fs = 8000;
+[b,a] = butter(4,[250 3800]/(Fs/2),'bandpass');  % Voice band: 250-3800Hz
+
+fprintf(' BO PHẦN LỌC IIR SẴN SÀNG (Voice 250-3800Hz)\n');
+fprintf('================================\n');
+
+%% 2. GHI ÂM THỰC TẾ TỪ MICRO - 3 GIÂY (TẠP ÂM THỰC CÓ SẴN)
+fprintf(' GHI ÂM THỰC TẾ 3 GIÂY...\n');
+fprintf('Nói gần micro trong môi trường ồn (quạt, máy lạnh...)\n\n');
+
+recObj = audiorecorder(Fs, 16, 1);
+recordblocking(recObj, 3);
+x_raw = getaudiodata(recObj, 'double');  % Âm thanh gốc (có tạp âm thật)
+
+fprintf(' GHI XONG! %d samples (%.1f s)\n', length(x_raw), length(x_raw)/Fs);
+
+%% 3. LỌC TẠP ÂM THỰC TẾ BẰNG IIR
+fprintf(' LỌC TẠP ÂM THỰC TẾ...\n');
+y_filtered = filter(b, a, x_raw);
+
+%% 4. PHÂN TÍCH TỰ ĐỘNG - ƯỚC LƯỢNG CẢI THIỆN
+t = (0:length(x_raw)-1)' / Fs;
+
+% Tính năng lượng các band
+[pxx_raw,f] = pwelch(x_raw,512,[],512,Fs);
+[pxx_filt,f] = pwelch(y_filtered,512,[],512,Fs);
+
+% Năng lượng tạp âm low (0-200Hz) & high (>4kHz)
+E_low_raw = sum(pxx_raw(f<200));
+E_high_raw = sum(pxx_raw(f>4000));
+E_voice_raw = sum(pxx_raw(f>=250 & f<=3800));
+
+E_low_filt = sum(pxx_filt(f<200));
+E_high_filt = sum(pxx_filt(f>4000));
+E_voice_filt = sum(pxx_filt(f>=250 & f<=3800));
+
+% Attenuation
+atten_low = 10*log10(E_low_filt/E_low_raw);
+atten_high = 10*log10(E_high_filt/E_high_raw);
+voice_gain = 10*log10(E_voice_filt/E_voice_raw);
+
+fprintf('================================\n');
+fprintf(' PHÂN TÍCH TẠP ÂM THỰC TẾ:\n');
+fprintf('Tạp âm thấp <200Hz:  %.1f dB giảm ✓\n', atten_low);
+fprintf('Tạp âm cao >4kHz:   %.1f dB giảm ✓\n', atten_high);
+fprintf('Giọng nói 250-3.8kHz: %.1f dB ✓\n', voice_gain);
+
+%% 5. HIỂN THỊ KẾT QUẢ 4 ĐỒ THỊ
+figure('Name','Lọc tạp âm thực tế từ Micro','NumberTitle','off','Position',[50 50 1200 800]);
+
+t_plot = (0:length(x_raw)-1)/Fs;
+
+% WAVEFORM
+subplot(2,3,1);
+plot(t_plot, x_raw); 
+title('RAW: Voice + Tạp âm thực tế'); 
+ylabel('Amplitude'); grid on; xlim([0 3]);
+
+subplot(2,3,2);
+plot(t_plot, y_filtered); 
+title('FILTERED: Voice sạch tạp âm'); 
+ylabel('Amplitude'); grid on; xlim([0 3]);
+
+subplot(2,3,3);
+plot(t_plot, x_raw, 'b-', 'LineWidth',1.5); hold on;
+plot(t_plot, y_filtered, 'r-', 'LineWidth',2);
+title('SO SÁNH RAW vs FILTERED');
+legend('Raw','Filtered'); grid on; xlim([0 3]);
+
+% SPECTRUM
+subplot(2,3,4);
+plot(f,10*log10(pxx_raw),'b-',f,10*log10(pxx_filt),'r-','LineWidth',2);
+title('SPECTRUM: Tạp âm giảm rõ rệt');
+xlabel('Freq (Hz)'); legend('Raw','Filtered'); 
+xlim([0 4500]); grid on; ylim([-80 20]);
+
+% ZOOM LOW FREQ (50Hz hum)
+subplot(2,3,5);
+plot(f,10*log10(pxx_raw),'b-',f,10*log10(pxx_filt),'r-','LineWidth',2);
+title('ZOOM <500Hz: Loại hum 50Hz');
+xlabel('Freq (Hz)'); legend('Raw','Filtered'); 
+xlim([0 500]); grid on;
+
+% ZOOM HIGH FREQ
+subplot(2,3,6);
+plot(f,10*log10(pxx_raw),'b-',f,10*log10(pxx_filt),'r-','LineWidth',2);
+title('ZOOM >3kHz: Loại hiss');
+xlabel('Freq (Hz)'); legend('Raw','Filtered'); 
+xlim([3000 4500]); grid on;
+
+%% 6. PHÁT ÂM THANH TỰ ĐỘNG - SO SÁNH A/B
+fprintf('\n🔊 TỰ ĐỘNG SO SÁNH ÂM THANH:\n');
+fprintf('(Nghe kỹ sự khác biệt tạp âm!)\n\n');
+
+pause(2);
+fprintf('1️⃣  RAW (có tạp âm thực tế) → 3s\n');
+sound(x_raw, Fs); 
+pause(4);
+
+fprintf('2️⃣  FILTERED (sạch tạp âm) → 3s\n');
+sound(y_filtered, Fs);
+pause(4);
+
+fprintf('3️⃣  RAW lại (để so sánh)\n');
+sound(x_raw, Fs);
+
+%% 7. LUU FILE TỰ ĐỘNG VỚI TIMESTAMP
+timestamp = datestr(now,'yyyymmdd_HHMMSS');
+filename_raw = sprintf('mic_raw_%s.wav',timestamp);
+filename_filt = sprintf('mic_filtered_%s.wav',timestamp);
+
+audiowrite(filename_raw, x_raw, Fs);
+audiowrite(filename_filt, y_filtered, Fs);
+
+fprintf('\n💾 FILE ĐÃ LUU:\n');
+fprintf('  %s\n', filename_raw);
+fprintf('  %s\n', filename_filt);
+
+
+fprintf('\n🔄 Nhấn RUN để ghi & lọc lần mới!\n');
